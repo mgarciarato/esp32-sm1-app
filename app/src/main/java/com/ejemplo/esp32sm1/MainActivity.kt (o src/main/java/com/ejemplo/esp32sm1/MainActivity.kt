@@ -1,115 +1,86 @@
 package com.ejemplo.esp32sm1
+
 import android.annotation.SuppressLint
 import android.content.Context
+import android.content.Intent
 import android.net.ConnectivityManager
-import android.net.Network
 import android.net.NetworkCapabilities
-import android.net.NetworkRequest
-import android.net.wifi.WifiNetworkSpecifier
-import android.os.Build
 import android.os.Bundle
+import android.provider.Settings
+import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import android.widget.Button
+import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.appcompat.app.AppCompatActivity
 
 class MainActivity : AppCompatActivity() {
 
-    private lateinit var connectivityManager: ConnectivityManager
-    private lateinit var statusText: TextView
+    private val serverUrl = "[http://192.168.4.1](http://192.168.4.1)"
     private lateinit var webView: WebView
-    private var networkCallback: ConnectivityManager.NetworkCallback? = null
-    private var pageLoaded = false
-
-    private val ssid = "ESP32_SM1"
-    private val password = "19059000"
-    private val serverUrl = "http://192.168.4.1"
 
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
-        val layout = android.widget.LinearLayout(this).apply {
-            orientation = android.widget.LinearLayout.VERTICAL
+        val layout = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
         }
-        statusText = TextView(this).apply {
-            text = "Conectando a $ssid..."
+
+        val statusText = TextView(this).apply {
+            text = "Conecta a ESP32_SM1 en Ajustes y pulsa Recargar"
             setPadding(32, 32, 32, 16)
         }
+
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setPadding(24, 0, 24, 16)
+        }
+
+        val btnWifi = Button(this).apply {
+            text = "Ajustes Wi-Fi"
+            setOnClickListener { startActivity(Intent(Settings.ACTION_WIFI_SETTINGS)) }
+        }
+
+        val btnReload = Button(this).apply {
+            text = "Recargar"
+            setOnClickListener { cargarPanel(statusText, webView) }
+        }
+
+        row.addView(btnWifi)
+        row.addView(btnReload)
+
         webView = WebView(this).apply {
             settings.javaScriptEnabled = true
             settings.domStorageEnabled = true
+            settings.mixedContentMode = WebSettings.MIXED_CONTENT_ALWAYS_ALLOW
             webViewClient = WebViewClient()
         }
 
         layout.addView(statusText)
-        layout.addView(webView, android.widget.LinearLayout.LayoutParams(
-            android.widget.LinearLayout.LayoutParams.MATCH_PARENT,
-            0,
-            1f
-        ))
+        layout.addView(row)
+        layout.addView(
+            webView,
+            LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f)
+        )
         setContentView(layout)
 
-        connectivityManager = getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
-        connectToEspAp()
+        cargarPanel(statusText, webView)
     }
 
-    private fun connectToEspAp() {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
-            statusText.text = "Requiere Android 10 o superior para conexión automática."
-            return
+    private fun cargarPanel(statusText: TextView, webView: WebView) {
+        val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+        val active = cm.activeNetwork
+        val caps = active?.let { cm.getNetworkCapabilities(it) }
+        val esWifi = caps?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true
+
+        if (active != null && esWifi) {
+            cm.bindProcessToNetwork(active)
+            statusText.text = "Wi-Fi activa -> $serverUrl"
+            webView.loadUrl(serverUrl)
+        } else {
+            statusText.text = "Sin Wi-Fi activa. Abre Ajustes Wi-Fi y elige ESP32_SM1."
         }
-
-        val specifier = WifiNetworkSpecifier.Builder()
-            .setSsid(ssid)
-            .setWpa2Passphrase(password)
-            .build()
-
-        val request = NetworkRequest.Builder()
-            .addTransportType(NetworkCapabilities.TRANSPORT_WIFI)
-            .removeCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
-            .setNetworkSpecifier(specifier)
-            .build()
-
-        val callback = object : ConnectivityManager.NetworkCallback() {
-            override fun onAvailable(network: Network) {
-                connectivityManager.bindProcessToNetwork(network)
-                runOnUiThread {
-                    statusText.text = "Conectado a $ssid. Abriendo panel..."
-                    if (!pageLoaded) {
-                        pageLoaded = true
-                        webView.loadUrl(serverUrl)
-                    }
-                }
-            }
-
-            override fun onUnavailable() {
-                runOnUiThread {
-                    statusText.text = "No se encontró $ssid. Acércate al ESP32 y reabre la app."
-                }
-            }
-
-            override fun onLost(network: Network) {
-                connectivityManager.bindProcessToNetwork(null)
-                runOnUiThread {
-                    statusText.text = "Conexión perdida con $ssid."
-                    pageLoaded = false
-                }
-            }
-        }
-
-        networkCallback = callback
-        connectivityManager.requestNetwork(request, callback)
-    }
-
-    override fun onDestroy() {
-        networkCallback?.let {
-            try {
-                connectivityManager.unregisterNetworkCallback(it)
-            } catch (_: Exception) {
-            }
-        }
-        connectivityManager.bindProcessToNetwork(null)
-        super.onDestroy()
     }
 }
